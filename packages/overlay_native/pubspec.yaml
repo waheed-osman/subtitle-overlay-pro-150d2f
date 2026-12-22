@@ -1,0 +1,21 @@
+name: overlay_native
+description: الجزء الأصلي (أندرويد وويندوز) للطبقة العائمة والتقاط الصوت والترجمة الفورية.
+version: 1.0.1
+publish_to: 'none'
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.movietranslator.overlay_native
+        pluginClass: OverlayNativePlugin
+      windows:
+        pluginClass: OverlayNativePluginCApi

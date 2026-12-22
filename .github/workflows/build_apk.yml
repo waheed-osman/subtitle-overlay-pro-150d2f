@@ -1,0 +1,133 @@
+name: Build Flutter APK
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform files
+        run: |
+          HAD_WIDGET_TEST=0
+          if [ -f test/widget_test.dart ]; then HAD_WIDGET_TEST=1; fi
+          flutter create . --platforms=android --project-name subtitle_overlay_pro --org com.example
+          if [ "$HAD_WIDGET_TEST" = "0" ]; then rm -f test/widget_test.dart; fi
+      - name: Allow internet access in release builds
+        run: |
+          python3 - <<'PY'
+          import re
+          path = "android/app/src/main/AndroidManifest.xml"
+          text = open(path, encoding="utf-8").read()
+          if "android.permission.INTERNET" not in text:
+              tag = '<uses-permission android:name="android.permission.INTERNET"/>'
+              text = re.sub(r"(<manifest[^>]*>)", lambda m: m.group(1) + "\n    " + tag, text, count=1)
+          open(path, "w", encoding="utf-8").write(text)
+          PY
+      - name: App display name (from tool/app_label.txt if present)
+        run: |
+          if [ -f tool/app_label.txt ]; then
+            LABEL=$(cat tool/app_label.txt | tr -d '\r\n')
+            sed -i "s|android:label=\"[^\"]*\"|android:label=\"$LABEL\"|" android/app/src/main/AndroidManifest.xml
+          fi
+      - name: Project Android setup (only if the project provides it)
+        run: if [ -f tool/setup_android.py ]; then python3 tool/setup_android.py; else echo "none"; fi
+      - name: Auto Android setup by packages (permissions, minSdk, desugaring)
+        run: if [ -f tool/auto_android.py ]; then python3 tool/auto_android.py || true; else echo "none"; fi
+      - name: Raise compileSdk of older plugins (fixes AAR metadata errors)
+        run: |
+          python3 - <<'PY'
+          import os, re
+          GROOVY = """
+          subprojects {
+              afterEvaluate { p ->
+                  try {
+                      if (p.hasProperty('android') && p.android.hasProperty('compileSdk')) {
+                          def cur = p.android.compileSdk
+                          if (cur != null && cur < 36) { p.android.compileSdk = 36 }
+                      }
+                  } catch (Throwable t) { }
+              }
+          }
+          """
+          KTS = """
+          subprojects {
+              afterEvaluate {
+                  try {
+                      val ext = extensions.findByName("android")
+                      if (ext != null) {
+                          val get = ext.javaClass.methods.firstOrNull { it.name == "getCompileSdk" && it.parameterCount == 0 }
+                          val set = ext.javaClass.methods.firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
+                          val cur = get?.invoke(ext) as? Int
+                          if (cur != null && cur < 36 && set != null) set.invoke(ext, 36)
+                      }
+                  } catch (t: Throwable) { }
+              }
+          }
+          """
+          for path, block in (("android/build.gradle.kts", KTS), ("android/build.gradle", GROOVY)):
+              if not os.path.exists(path):
+                  continue
+              text = open(path, encoding="utf-8").read()
+              if "getCompileSdk" in text or "cur < 36" in text:
+                  continue
+              m = re.search(r"^(subprojects\s*\{|rootProject\.|val newBuildDir|buildDir)", text, re.M)
+              text = text[:m.start()] + block.lstrip("\n") + "\n" + text[m.start():] if m else text + "\n" + block
+              open(path, "w", encoding="utf-8").write(text)
+              print("patched", path)
+          PY
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Fix old plugins that lack an Android namespace (AGP 8 error)
+        run: |
+          python3 - <<'PY' || true
+          import glob, os, re
+          root = os.path.expanduser(os.environ.get("PUB_CACHE", "~/.pub-cache"))
+          fixed = 0
+          for gradle in glob.glob(root + "/hosted/*/*/android/build.gradle*"):
+              try:
+                  g = open(gradle, encoding="utf-8").read()
+                  if re.search(r"^\s*namespace\b", g, re.M):
+                      continue
+                  man = os.path.join(os.path.dirname(gradle), "src/main/AndroidManifest.xml")
+                  m = re.search(r'package="([^"]+)"', open(man, encoding="utf-8").read()) if os.path.exists(man) else None
+                  if not m:
+                      continue
+                  kts = gradle.endswith(".kts")
+                  line = ('namespace = "%s"' if kts else 'namespace "%s"') % m.group(1)
+                  g2 = re.sub(r"(android\s*\{)", lambda x: x.group(1) + "\n    " + line, g, count=1)
+                  if g2 != g:
+                      open(gradle, "w", encoding="utf-8").write(g2)
+                      fixed += 1
+              except Exception as e:
+                  print("skip", gradle, e)
+          print("namespace fixed:", fixed)
+          PY
+      - name: Launcher icons (only if configured)
+        run: if grep -q "flutter_launcher_icons" pubspec.yaml; then dart run flutter_launcher_icons || true; else echo "none"; fi
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        continue-on-error: true
+      - name: Test
+        run: if [ -d test ]; then flutter test; else echo "No tests found"; fi
+        continue-on-error: true
+      - name: Fixed signing key (so new builds install over old ones)
+        run: if [ -f tool/sign_android.py ]; then python3 tool/sign_android.py; else echo "none"; fi
+      - name: Build release APK
+        run: flutter build apk --release --build-number=$(( $(date +%s) / 60 ))
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: build/app/outputs/flutter-apk/app-release.apk

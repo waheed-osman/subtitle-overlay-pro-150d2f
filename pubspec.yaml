@@ -1,0 +1,41 @@
+name: subtitle_overlay_pro
+description: مترجم الأفلام الفوري - أيقونة عائمة وترجمة لحظية للأفلام على الموبايل، مع حفظ ملف الترجمة.
+publish_to: 'none'
+version: 1.1.2+5
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  provider: ^6.1.5
+  shared_preferences: ^2.5.3
+  file_picker: ^10.1.0
+  path_provider: ^2.1.5
+  uuid: ^4.5.1
+  share_plus: ^11.0.0
+  intl: any
+  overlay_native:
+    path: packages/overlay_native
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.4
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  assets:
+    - assets/factory/
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/app_icon.png"
+  adaptive_icon_background: "#0F2027"
+  adaptive_icon_foreground: "assets/icon/app_icon_fg.png"
+  min_sdk_android: 21
